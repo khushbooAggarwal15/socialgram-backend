@@ -1,7 +1,7 @@
 # Socialgram server
 
 The Socialgram API, built with Express and MongoDB. The website is in the
-`socialgram-client` repository.
+`socialgram-client` folder.
 
 ## Setup
 
