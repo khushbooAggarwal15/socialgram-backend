@@ -1,9 +1,11 @@
 /* Runs against a temporary database that is dropped afterwards. */
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
 import mongoose from "mongoose";
+import { io as connect } from "socket.io-client";
 
 process.env.NODE_ENV = "test";
 const { default: env } = await import("../config/env.js");
@@ -11,6 +13,10 @@ const { default: app } = await import("../app.js");
 const { default: EmailVerification } = await import(
   "../models/EmailVerification.js"
 );
+const { default: Story } = await import("../models/Story.js");
+const { razorpay } = await import("../utils/razorpay.js");
+const { startRealtime } = await import("../utils/realtime.js");
+const { removeExpiredStories } = await import("../utils/storyCleanup.js");
 const { mailer } = await import("../utils/mailer.js");
 const { default: User } = await import("../models/User.js");
 
@@ -20,6 +26,7 @@ mailer.send = async (mail) => outbox.push(mail);
 const lastCode = () => outbox.at(-1).text.match(/\d{6}/)[0];
 
 let server;
+let io;
 let base;
 let ann;
 let bob;
@@ -89,6 +96,7 @@ describe("API", () => {
     await mongoose.connect(env.mongoUrl, { dbName: `social_test_${Date.now()}` });
     await Promise.all([User.init(), EmailVerification.init()]);
     server = app.listen(0);
+    io = startRealtime(server);
     await new Promise((resolve) => server.once("listening", resolve));
     base = `http://localhost:${server.address().port}`;
     ann = await signUp("Ann");
@@ -101,7 +109,7 @@ describe("API", () => {
     }
     await mongoose.connection.dropDatabase();
     await mongoose.disconnect();
-    server?.close();
+    io?.close();
   });
 
   test("login rejects bad credentials", async () => {
@@ -228,19 +236,52 @@ describe("API", () => {
     assert.equal((await search(".*")).data.length, 0);
   });
 
-  test("friendship is mutual, and unfriending keeps other friends", async () => {
+  test("a friend has to accept the request", async () => {
     const other = String(new mongoose.Types.ObjectId());
     await User.updateOne({ _id: bob.id }, { $set: { friends: [other] } });
-    const url = `/users/${ann.id}/${bob.id}`;
+    const act = (user, method, target, action) =>
+      call(method, `/users/${target.id}/${action}`, user);
+    const state = async (user) => (await call("GET", "/users/requests", user)).data;
+    const friendsOf = async ({ id }) => [...(await User.findById(id)).friends];
 
-    assert.deepEqual((await call("PATCH", url, ann)).data.friends, [bob.id]);
-    assert.deepEqual([...(await User.findById(bob.id)).friends], [other, ann.id]);
-    assert.deepEqual((await call("PATCH", url, ann)).data.friends, []);
-    assert.deepEqual([...(await User.findById(bob.id)).friends], [other]);
+    // Asking is not enough, and nobody can accept their own request.
+    const asked = await act(ann, "POST", bob, "request");
+    assert.deepEqual(asked.data, { friends: [], sent: [bob.id], received: [] });
+    await act(ann, "POST", bob, "request");
+    const { received } = await state(bob);
+    assert.deepEqual(received.map((user) => user._id), [ann.id]);
+    assert.equal(received[0].email, undefined);
+    assert.equal((await act(ann, "POST", bob, "accept")).status, 404);
+    assert.deepEqual(await friendsOf(bob), [other]);
+    const old = `/users/${ann.id}/${bob.id}`;
+    assert.equal((await call("PATCH", old, ann)).status, 404, "no instant way");
 
-    assert.equal((await call("PATCH", url, bob)).status, 403);
-    const self = `/users/${ann.id}/${ann.id}`;
-    assert.equal((await call("PATCH", self, ann)).status, 400);
+    // Declining leaves nothing behind.
+    await act(bob, "DELETE", ann, "request");
+    assert.deepEqual((await state(ann)).sent, []);
+    assert.equal((await act(bob, "POST", ann, "accept")).status, 404);
+
+    await act(ann, "POST", bob, "request");
+    const accepted = await act(bob, "POST", ann, "accept");
+    assert.deepEqual(accepted.data.friends, [other, ann.id]);
+    assert.deepEqual(accepted.data.received, []);
+    assert.deepEqual(await friendsOf(ann), [bob.id]);
+
+    // Unfriending removes both sides and keeps other friends.
+    await act(ann, "DELETE", bob, "friend");
+    assert.deepEqual(await friendsOf(ann), []);
+    assert.deepEqual(await friendsOf(bob), [other]);
+
+    // When both ask, they become friends.
+    await act(ann, "POST", bob, "request");
+    await act(bob, "POST", ann, "request");
+    assert.deepEqual(await friendsOf(ann), [bob.id]);
+    assert.deepEqual((await state(ann)).sent, []);
+    await act(ann, "DELETE", bob, "friend");
+
+    assert.equal((await act(ann, "POST", ann, "request")).status, 400);
+    const nobody = { id: other };
+    assert.equal((await act(ann, "POST", nobody, "request")).status, 404);
   });
 
   test("post, like, comment and delete", async () => {
@@ -261,7 +302,10 @@ describe("API", () => {
         token: bob.token,
         body: { text },
       });
-    assert.equal((await comment("Nice")).data.comments[0].name, "Bob Tester");
+    const [saved] = (await comment("Nice")).data.comments;
+    assert.equal(saved.name, "Bob Tester");
+    assert.equal(saved.picturePath, bob.pic);
+    assert.equal(saved.isPremium, false);
     assert.equal((await comment("  ")).status, 400);
 
     assert.equal((await call("DELETE", `/posts/${post._id}`, bob)).status, 403);
@@ -282,7 +326,8 @@ describe("API", () => {
     const explore = (user) => call("GET", "/posts/explore", user);
     assert.equal((await explore(bob)).data.posts.length, 10);
     assert.equal((await explore(ann)).data.posts.length, 0);
-    await call("PATCH", `/users/${bob.id}/${ann.id}`, bob);
+    await call("POST", `/users/${ann.id}/request`, bob);
+    await call("POST", `/users/${bob.id}/accept`, ann);
 
     const first = (await call("GET", "/posts", bob)).data;
     assert.equal(first.posts.length, 10);
@@ -306,6 +351,10 @@ describe("API", () => {
     assert.equal(ids[0], zed.id);
     assert.equal(data[0].mutualCount, 1);
     assert.equal(data[0].email, undefined);
+
+    await call("POST", `/users/${zed.id}/request`, bob);
+    const later = (await call("GET", "/users/suggestions", bob)).data;
+    assert.ok(!later.some((user) => user._id === zed.id), "already asked");
   });
 
   test("editing a profile also updates old posts and comments", async () => {
@@ -338,5 +387,177 @@ describe("API", () => {
     assert.equal(post.userPicturePath, data.picturePath);
     assert.equal(post.comments[0].name, "Anna Tester");
     assert.equal((await edit(ann, { ...fields, bio: "" })).data.bio, "");
+  });
+
+  const setFriends = (friends) =>
+    Promise.all([
+      User.updateOne({ _id: ann.id }, { friends: friends ? [bob.id] : [] }),
+      User.updateOne({ _id: bob.id }, { friends: friends ? [ann.id] : [] }),
+    ]);
+
+  test("stories are for friends, count viewers and expire", async () => {
+    await setFriends(true);
+    const share = (picture) =>
+      call("POST", "/stories", { token: ann.token, body: form({}, picture) });
+    assert.equal((await share()).status, 400);
+    const { status, data: story } = await share(png());
+    assert.equal(status, 201);
+
+    const seenByBob = async () => (await call("GET", "/stories", bob)).data;
+    assert.equal((await seenByBob())[0].stories[0].isSeen, false);
+    const view = () => call("POST", `/stories/${story._id}/view`, bob);
+    assert.equal((await view()).status, 204);
+    assert.equal((await view()).status, 204);
+    const [group] = await seenByBob();
+    assert.equal(group.stories[0].isSeen, true);
+    assert.equal(group.stories[0].viewers, undefined);
+    assert.equal(group.stories[0].viewCount, undefined);
+    assert.equal((await call("GET", "/stories", ann)).data[0].stories[0].viewCount, 1);
+
+    const viewers = `/stories/${story._id}/viewers`;
+    assert.equal((await call("GET", viewers, bob)).status, 403);
+    assert.equal((await call("GET", viewers, ann)).data[0].firstName, "Bob");
+    assert.equal((await call("DELETE", `/stories/${story._id}`, bob)).status, 403);
+
+    await setFriends(false);
+    assert.equal((await seenByBob()).length, 0);
+    assert.equal((await view()).status, 403);
+
+    await Story.updateOne({ _id: story._id }, { expiresAt: Date.now() - 1 });
+    assert.equal((await call("GET", "/stories", ann)).data.length, 0);
+    await removeExpiredStories();
+    assert.equal(uploadExists(story.picturePath), false);
+  });
+
+  test("friends can chat in real time", async () => {
+    const write = (from, to, text) =>
+      call("POST", `/messages/${to.id}`, { token: from.token, body: { text } });
+    assert.equal((await write(ann, bob, "Hi")).status, 403, "not friends");
+    await setFriends(true);
+
+    const socket = connect(base, { auth: { token: bob.token } });
+    const refused = connect(base, { auth: { token: "bad" }, forceNew: true });
+    const next = (target, event) =>
+      new Promise((resolve) => target.once(event, resolve));
+    try {
+      await Promise.all([next(socket, "connect"), next(refused, "connect_error")]);
+      const received = next(socket, "message");
+      assert.equal((await write(ann, bob, " Hi ")).status, 201);
+      assert.equal((await received).text, "Hi");
+      assert.equal((await write(ann, bob, "  ")).status, 400);
+
+      const list = (user) => call("GET", "/messages", user);
+      const [chat] = (await list(bob)).data;
+      assert.equal(chat.unreadCount, 1);
+      assert.equal(chat.user._id, ann.id);
+      assert.equal(chat.user.email, undefined);
+      assert.equal((await list(ann)).data[0].unreadCount, 0);
+
+      const read = next(socket, "read");
+      await call("POST", `/messages/${ann.id}/read`, bob);
+      assert.equal((await read).reader, bob.id);
+      assert.equal((await list(bob)).data[0].unreadCount, 0);
+    } finally {
+      socket.close();
+      refused.close();
+    }
+
+    for (let i = 0; i < 30; i += 1) await write(bob, ann, `Message ${i}`);
+    const page = (query = "") => call("GET", `/messages/${bob.id}${query}`, ann);
+    const latest = (await page()).data;
+    assert.equal(latest.messages.length, 30);
+    assert.equal(latest.messages.at(-1).text, "Message 29");
+    const older = (await page(`?before=${latest.messages[0]._id}`)).data;
+    assert.deepEqual(older.messages.map(({ text }) => text), ["Hi"]);
+    assert.equal(older.hasMore, false);
+  });
+
+  test("Premium needs a confirmed payment and shows a badge", async () => {
+    const saved = [env.razorpay, env.paymentsTestMode, razorpay.request];
+    const post = (path, body) =>
+      call("POST", `/premium${path}`, { token: ann.token, body });
+    try {
+      env.razorpay = null;
+      env.paymentsTestMode = false;
+      assert.equal((await post("/order", {})).status, 503);
+
+      env.razorpay = { keyId: "key", keySecret: "secret" };
+      let status = "failed";
+      razorpay.request = async (path, body) => {
+        if (path === "/orders") return { id: "order_1" };
+        if (path.endsWith("/capture")) status = "captured";
+        return { status, amount: body?.amount ?? env.premium.price * 100 };
+      };
+      const { data: order } = await post("/order", {});
+      assert.equal(order.amount, env.premium.price * 100);
+      const signature = crypto
+        .createHmac("sha256", "secret")
+        .update("order_1|pay_1")
+        .digest("hex");
+      const paid = { orderId: "order_1", paymentId: "pay_1", signature };
+      const forged = { ...paid, signature: "00" };
+      assert.equal((await post("/confirm", forged)).status, 400);
+      assert.equal((await post("/confirm", paid)).status, 400, "payment failed");
+      const stolen = { token: bob.token, body: paid };
+      assert.equal((await call("POST", "/premium/confirm", stolen)).status, 404);
+
+      status = "authorized";
+      const first = await post("/confirm", paid);
+      assert.equal(first.data.isPremium, true);
+      const again = await post("/confirm", paid);
+      assert.equal(again.data.premiumUntil, first.data.premiumUntil);
+
+      const seen = (await call("GET", `/users/${ann.id}`, bob)).data;
+      assert.equal(seen.isPremium, true);
+      assert.equal(seen.premiumUntil, undefined);
+      const feed = (await call("GET", "/posts", bob)).data.posts;
+      assert.equal(feed.find((p) => p.userId === ann.id).isPremium, true);
+
+      await User.updateOne({ _id: ann.id }, { premiumUntil: Date.now() - 1 });
+      const later = (await call("GET", `/users/${ann.id}`, bob)).data;
+      assert.equal(later.isPremium, false, "the badge ends with the plan");
+    } finally {
+      [env.razorpay, env.paymentsTestMode, razorpay.request] = saved;
+    }
+  });
+
+  test("a forgotten password can be reset with an emailed code", async () => {
+    const email = "gina@example.com";
+    await call("POST", "/auth/register", {
+      verification: await verify("Gina"),
+      body: form(person("Gina")),
+    });
+    const logIn = (password) =>
+      call("POST", "/auth/login", { body: { email, password } });
+    const session = (await logIn("Secret123!")).data;
+    assert.equal((await call("GET", "/posts", session)).status, 200);
+    // The session has to be older than the reset, which counts in seconds.
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+
+    const forgot = (address) =>
+      call("POST", "/auth/forgot-password", { body: { email: address } });
+    const reset = (address, password, verification) =>
+      call("POST", "/auth/reset-password", {
+        verification,
+        body: { email: address, password },
+      });
+    assert.equal((await forgot("nobody@example.com")).status, 404);
+    assert.equal((await forgot("GINA@example.com")).status, 200);
+    assert.match(outbox.at(-1).text, /Reset your password/);
+    const { data } = await verifyCode(email, lastCode());
+    const token = data.verificationToken;
+
+    assert.equal((await reset(email, "NewSecret1!")).status, 403, "no code");
+    assert.equal((await reset("ann@example.com", "NewSecret1!", token)).status, 403);
+    assert.equal((await reset(email, "weak", token)).status, 400);
+    assert.equal((await reset(email, "NewSecret1!", token)).status, 204);
+    assert.equal((await reset(email, "Another12!", token)).status, 403, "used");
+
+    assert.equal((await logIn("Secret123!")).status, 401);
+    assert.equal((await call("GET", "/posts", session)).status, 401, "ended");
+    const fresh = await logIn("NewSecret1!");
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.data.user.passwordChangedAt, undefined);
+    assert.equal((await call("GET", "/posts", fresh.data)).status, 200);
   });
 });

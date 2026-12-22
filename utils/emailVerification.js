@@ -21,8 +21,11 @@ const hash = (email, secret) =>
 const tooSoon = (seconds) =>
   new HttpError(429, `Please wait ${seconds} seconds before asking for another code.`);
 
-/** Emails a new code. Returns how many seconds to wait before a resend. */
-export const startVerification = async (email) => {
+/**
+ * Emails a new code; `purpose` is "signup" or "reset". Returns how many seconds to wait before a
+ * resend.
+ */
+export const startVerification = async (email, purpose) => {
   const now = Date.now();
   const previous = await EmailVerification.findOne({ email });
 
@@ -59,7 +62,7 @@ export const startVerification = async (email) => {
   }
 
   try {
-    await sendVerificationCode(email, code, CODE_MINUTES);
+    await sendVerificationCode(email, code, CODE_MINUTES, purpose);
   } catch (err) {
     console.error(err);
     // Nothing arrived, so let the user try again straight away.
@@ -72,7 +75,7 @@ export const startVerification = async (email) => {
   return RESEND_DELAY / 1000;
 };
 
-/** Checks a code. Returns the token that allows this email to register. */
+/** Checks a code. Returns the token that proves the owner of this email did it. */
 export const confirmCode = async (email, code) => {
   // Counting the attempt first keeps parallel guesses within the limit.
   const record = await EmailVerification.findOneAndUpdate(

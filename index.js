@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import app from "./app.js";
 import env from "./config/env.js";
+import { startRealtime } from "./utils/realtime.js";
+import { startStoryCleanup } from "./utils/storyCleanup.js";
 
 try {
   await mongoose.connect(env.mongoUrl);
@@ -12,6 +14,8 @@ try {
 const server = app.listen(env.port, () =>
   console.log(`Server Port: ${env.port}`)
 );
+startRealtime(server);
+startStoryCleanup();
 server.on("error", (err) => {
   console.error(`Could not start the server: ${err.message}`);
   process.exit(1);

@@ -30,6 +30,12 @@ const smtp =
       }
     : null;
 
+const { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } = process.env;
+const razorpay =
+  RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET
+    ? { keyId: RAZORPAY_KEY_ID, keySecret: RAZORPAY_KEY_SECRET }
+    : null;
+
 const assetsDir = path.join(serverRoot, "public", "assets");
 
 const env = {
@@ -42,6 +48,13 @@ const env = {
     .map((url) => url.trim()),
   maxUploadBytes: (Number(process.env.MAX_UPLOAD_MB) || 5) * 1024 * 1024,
   smtp,
+  razorpay,
+  paymentsTestMode: process.env.PAYMENTS_TEST_MODE === "true",
+  premium: {
+    price: Number(process.env.PREMIUM_PRICE) || 199,
+    currency: process.env.PREMIUM_CURRENCY || "INR",
+    days: Number(process.env.PREMIUM_DAYS) || 30,
+  },
   assetsDir,
   uploadsDir: path.join(assetsDir, "uploads"),
 };

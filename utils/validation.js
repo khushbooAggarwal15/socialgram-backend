@@ -12,6 +12,16 @@ const newEmail = requiredText("Email", 254)
   .lowercase()
   .email("Invalid email");
 
+const newPassword = yup
+  .string()
+  .required("Password is required")
+  .min(8, "Password must be at least 8 characters")
+  .matches(/[A-Z]/, "Add at least one uppercase letter (A-Z)")
+  .matches(/[a-z]/, "Add at least one lowercase letter (a-z)")
+  .matches(/\d/, "Add at least one number (0-9)")
+  .matches(/[^A-Za-z0-9\s]/, "Add at least one special character, like ! or @")
+  .max(72, "Password must be at most 72 characters"); // bcrypt limit
+
 export const sendCodeSchema = yup.object({ email: newEmail });
 
 export const verifyCodeSchema = yup.object({
@@ -27,15 +37,12 @@ export const registerSchema = yup.object({
   firstName: requiredText("First name"),
   lastName: requiredText("Last name"),
   email: newEmail,
-  password: yup
-    .string()
-    .required("Password is required")
-    .min(8, "Password must be at least 8 characters")
-    .matches(/[A-Z]/, "Add at least one uppercase letter (A-Z)")
-    .matches(/[a-z]/, "Add at least one lowercase letter (a-z)")
-    .matches(/\d/, "Add at least one number (0-9)")
-    .matches(/[^A-Za-z0-9\s]/, "Add at least one special character, like ! or @")
-    .max(72, "Password must be at most 72 characters"), // bcrypt limit
+  password: newPassword,
+});
+
+export const resetPasswordSchema = yup.object({
+  email: newEmail,
+  password: newPassword,
 });
 
 export const profileSchema = yup.object({
@@ -63,6 +70,16 @@ export const postSchema = yup.object({
 
 export const commentSchema = yup.object({
   text: requiredText("Comment", 500),
+});
+
+export const messageSchema = yup.object({
+  text: requiredText("Message", 1000),
+});
+
+export const paymentSchema = yup.object({
+  orderId: yup.string().required("Order is required"),
+  paymentId: yup.string(),
+  signature: yup.string(),
 });
 
 export const validate = async (schema, data) => {

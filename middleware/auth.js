@@ -1,17 +1,13 @@
-import jwt from "jsonwebtoken";
-import env from "../config/env.js";
-import { HttpError } from "../utils/http.js";
+import { asyncHandler, HttpError } from "../utils/http.js";
+import { readToken } from "../utils/session.js";
 
-export const verifyToken = (req, res, next) => {
+export const verifyToken = asyncHandler(async (req, res, next) => {
   const [scheme, token] = (req.header("Authorization") || "").split(" ");
-  if (scheme !== "Bearer" || !token) {
-    return next(new HttpError(401, "Please log in"));
-  }
+  if (scheme !== "Bearer" || !token) throw new HttpError(401, "Please log in");
 
-  try {
-    req.user = jwt.verify(token, env.jwtSecret);
-    next();
-  } catch {
-    next(new HttpError(401, "Your session has expired. Please log in again."));
+  req.user = await readToken(token);
+  if (!req.user) {
+    throw new HttpError(401, "Your session has expired. Please log in again.");
   }
-};
+  next();
+});

@@ -1,11 +1,12 @@
 import mongoose from "mongoose";
+import FriendRequest from "../models/FriendRequest.js";
 import Post from "../models/Post.js";
 import User from "../models/User.js";
 import { removeUpload, toPicturePath } from "../utils/files.js";
 import { asyncHandler, HttpError } from "../utils/http.js";
+import { SUMMARY_FIELDS, toOwnUser, toPublicUser } from "../utils/users.js";
 import { profileSchema, validate } from "../utils/validation.js";
 
-const SUMMARY_FIELDS = "firstName lastName occupation location picturePath";
 const SEARCH_LIMIT = 8;
 const SUGGESTION_LIMIT = 5;
 
@@ -27,7 +28,8 @@ export const getUser = asyncHandler(async (req, res) => {
 
   if (!user) throw new HttpError(404, "User not found");
   const postCount = await Post.countDocuments({ userId: id });
-  res.json({ ...user, postCount });
+  const present = isOwnProfile ? toOwnUser : toPublicUser;
+  res.json({ ...present(user), postCount });
 });
 
 export const searchUsers = asyncHandler(async (req, res) => {
@@ -47,7 +49,7 @@ export const searchUsers = asyncHandler(async (req, res) => {
     .select(SUMMARY_FIELDS)
     .limit(SEARCH_LIMIT)
     .lean();
-  res.json(users);
+  res.json(users.map(toPublicUser));
 });
 
 /** People the caller has not added yet: most mutual friends first, then newest. */
@@ -56,7 +58,14 @@ export const getSuggestions = asyncHandler(async (req, res) => {
   if (!me) throw new HttpError(401, "Your account no longer exists");
   const friends = me.friends ?? [];
 
-  const known = friends
+  // People with an open request are left out too.
+  const id = req.user.id;
+  const requests = await FriendRequest.find({
+    $or: [{ from: id }, { to: id }],
+  }).lean();
+  const asked = requests.map(({ from, to }) => (from === id ? to : from));
+
+  const known = [...friends, ...asked]
     .filter((id) => mongoose.isObjectIdOrHexString(id))
     .map((id) => new mongoose.Types.ObjectId(id));
   const users = await User.aggregate([
@@ -67,6 +76,7 @@ export const getSuggestions = asyncHandler(async (req, res) => {
         lastName: 1,
         occupation: 1,
         picturePath: 1,
+        premiumUntil: 1,
         mutualCount: {
           $size: { $setIntersection: [{ $ifNull: ["$friends", []] }, friends] },
         },
@@ -75,7 +85,7 @@ export const getSuggestions = asyncHandler(async (req, res) => {
     { $sort: { mutualCount: -1, _id: -1 } },
     { $limit: SUGGESTION_LIMIT },
   ]);
-  res.json(users);
+  res.json(users.map(toPublicUser));
 });
 
 export const updateUser = asyncHandler(async (req, res) => {
@@ -112,7 +122,7 @@ export const updateUser = asyncHandler(async (req, res) => {
   if (req.file) await removeUpload(previous.picturePath);
 
   const postCount = await Post.countDocuments({ userId: id });
-  res.json({ ...user, postCount });
+  res.json({ ...toOwnUser(user), postCount });
 });
 
 export const getUserFriends = asyncHandler(async (req, res) => {
@@ -122,33 +132,5 @@ export const getUserFriends = asyncHandler(async (req, res) => {
   const friends = await User.find({ _id: { $in: user.friends } })
     .select(SUMMARY_FIELDS)
     .lean();
-  res.json(friends);
-});
-
-/** Adds or removes a friend for both people, and returns the caller's friend ids. */
-export const toggleFriend = asyncHandler(async (req, res) => {
-  const { id, friendId } = req.params;
-  if (id !== req.user.id) {
-    throw new HttpError(403, "You can only change your own friends");
-  }
-  if (id === friendId) {
-    throw new HttpError(400, "You cannot add yourself as a friend");
-  }
-
-  const [user, friend] = await Promise.all([
-    User.findById(id).select("friends").lean(),
-    User.findById(friendId).select("_id").lean(),
-  ]);
-  if (!user || !friend) throw new HttpError(404, "User not found");
-
-  const operator = user.friends.includes(friendId) ? "$pull" : "$addToSet";
-  const [updatedUser] = await Promise.all([
-    User.findByIdAndUpdate(
-      id,
-      { [operator]: { friends: friendId } },
-      { new: true }
-    ),
-    User.updateOne({ _id: friendId }, { [operator]: { friends: id } }),
-  ]);
-  res.json({ friends: updatedUser.friends });
+  res.json(friends.map(toPublicUser));
 });

@@ -3,6 +3,7 @@ import Post from "../models/Post.js";
 import User from "../models/User.js";
 import { removeUpload, toPicturePath } from "../utils/files.js";
 import { asyncHandler, HttpError } from "../utils/http.js";
+import { isPremium } from "../utils/users.js";
 import { commentSchema, postSchema, validate } from "../utils/validation.js";
 
 const PAGE_SIZE = 10;
@@ -25,6 +26,33 @@ const findPage = async (filter, before) => {
   return { posts: posts.slice(0, PAGE_SIZE), hasMore: posts.length > PAGE_SIZE };
 };
 
+/** Adds the current picture and Premium badge of everybody shown in a post. */
+const withPeople = async (posts) => {
+  // Older comments are plain strings without a user.
+  const ids = posts.flatMap((post) => [
+    post.userId,
+    ...post.comments.map((comment) => comment.userId).filter(Boolean),
+  ]);
+  const users = await User.find({ _id: { $in: [...new Set(ids)] } })
+    .select("picturePath premiumUntil")
+    .lean();
+  const byId = new Map(users.map((user) => [String(user._id), user]));
+
+  return posts.map((post) => ({
+    ...post,
+    isPremium: isPremium(byId.get(post.userId)),
+    comments: post.comments.map((comment) =>
+      comment.userId
+        ? {
+            ...comment,
+            picturePath: byId.get(comment.userId)?.picturePath,
+            isPremium: isPremium(byId.get(comment.userId)),
+          }
+        : comment
+    ),
+  }));
+};
+
 /** Counts each post shown to somebody other than its author. */
 const recordImpressions = async (posts, viewerId) => {
   const counts = {};
@@ -44,7 +72,7 @@ const recordImpressions = async (posts, viewerId) => {
 const sendPage = async (req, res, filter) => {
   const page = await findPage(filter, req.query.before);
   await recordImpressions(page.posts, req.user.id);
-  res.json(page);
+  res.json({ ...page, posts: await withPeople(page.posts) });
 };
 
 /** The caller's own posts and those of their friends. */
@@ -83,7 +111,10 @@ export const createPost = asyncHandler(async (req, res) => {
     description,
     picturePath: toPicturePath(req.file),
   });
-  res.status(201).json(post);
+  res.status(201).json({
+    ...post.toObject({ flattenMaps: true }),
+    isPremium: isPremium(user),
+  });
 });
 
 export const likePost = asyncHandler(async (req, res) => {
@@ -96,9 +127,10 @@ export const likePost = asyncHandler(async (req, res) => {
     : { $set: { [field]: true } };
   const updatedPost = await Post.findByIdAndUpdate(post.id, update, {
     new: true,
-  });
+  }).lean();
   if (!updatedPost) throw new HttpError(404, "Post not found");
-  res.json(updatedPost);
+  const [result] = await withPeople([updatedPost]);
+  res.json(result);
 });
 
 export const addComment = asyncHandler(async (req, res) => {
@@ -116,9 +148,10 @@ export const addComment = asyncHandler(async (req, res) => {
     req.params.id,
     { $push: { comments: comment } },
     { new: true }
-  );
+  ).lean();
   if (!post) throw new HttpError(404, "Post not found");
-  res.status(201).json(post);
+  const [result] = await withPeople([post]);
+  res.status(201).json(result);
 });
 
 export const deletePost = asyncHandler(async (req, res) => {

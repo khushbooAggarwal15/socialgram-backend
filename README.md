@@ -11,7 +11,9 @@ The Socialgram API, built with Express and MongoDB. The website is in the
 3. Set the `SMTP_*` values so sign-up codes can be emailed. For Gmail, use an
    [App Password](https://myaccount.google.com/apppasswords). Without them,
    codes are printed in the terminal (development only).
-4. Run `npm install`.
+4. For Premium payments, set the `RAZORPAY_*` keys. Without them, set
+   `PAYMENTS_TEST_MODE=true` to try the plan without paying (never in public).
+5. Run `npm install`.
 
 ## Commands
 
