@@ -1,0 +1,27 @@
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import morgan from "morgan";
+import env from "./config/env.js";
+import { errorHandler, notFound } from "./middleware/errors.js";
+import authRoutes from "./routes/auth.js";
+import postRoutes from "./routes/posts.js";
+import userRoutes from "./routes/users.js";
+
+const app = express();
+
+// The client runs on another origin and has to be able to load images.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(cors({ origin: env.clientUrls }));
+if (process.env.NODE_ENV !== "test") app.use(morgan("dev"));
+app.use(express.json());
+
+app.use("/assets", express.static(env.assetsDir));
+app.use("/auth", authRoutes);
+app.use("/users", userRoutes);
+app.use("/posts", postRoutes);
+
+app.use(notFound);
+app.use(errorHandler);
+
+export default app;
