@@ -47,7 +47,19 @@ const sendPage = async (req, res, filter) => {
   res.json(page);
 };
 
-export const getFeedPosts = asyncHandler((req, res) => sendPage(req, res, {}));
+/** The caller's own posts and those of their friends. */
+export const getFeedPosts = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user.id).select("friends").lean();
+  if (!user) throw new HttpError(401, "Your account no longer exists");
+  await sendPage(req, res, {
+    userId: { $in: [req.user.id, ...(user.friends ?? [])] },
+  });
+});
+
+/** Everybody else's posts. */
+export const getExplorePosts = asyncHandler((req, res) =>
+  sendPage(req, res, { userId: { $ne: req.user.id } })
+);
 
 export const getUserPosts = asyncHandler((req, res) =>
   sendPage(req, res, { userId: req.params.userId })

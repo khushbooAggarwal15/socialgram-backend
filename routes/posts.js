@@ -3,6 +3,7 @@ import {
   addComment,
   createPost,
   deletePost,
+  getExplorePosts,
   getFeedPosts,
   getUserPosts,
   likePost,
@@ -18,6 +19,7 @@ router.param("id", validateId);
 router.param("userId", validateId);
 
 router.get("/", getFeedPosts);
+router.get("/explore", getExplorePosts);
 router.post("/", uploadPicture, createPost);
 router.get("/:userId/posts", getUserPosts);
 router.patch("/:id/like", likePost);

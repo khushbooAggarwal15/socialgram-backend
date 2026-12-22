@@ -8,15 +8,44 @@ const requiredText = (label, max = 50) =>
     .required(`${label} is required`)
     .max(max, `${label} must be at most ${max} characters`);
 
+const newEmail = requiredText("Email", 254)
+  .lowercase()
+  .email("Invalid email");
+
+export const sendCodeSchema = yup.object({ email: newEmail });
+
+export const verifyCodeSchema = yup.object({
+  email: newEmail,
+  code: yup
+    .string()
+    .trim()
+    .required("Code is required")
+    .matches(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
 export const registerSchema = yup.object({
   firstName: requiredText("First name"),
   lastName: requiredText("Last name"),
-  email: requiredText("Email", 254).lowercase().email("Invalid email"),
+  email: newEmail,
   password: yup
     .string()
     .required("Password is required")
-    .min(5, "Password must be at least 5 characters")
+    .min(8, "Password must be at least 8 characters")
+    .matches(/[A-Z]/, "Add at least one uppercase letter (A-Z)")
+    .matches(/[a-z]/, "Add at least one lowercase letter (a-z)")
+    .matches(/\d/, "Add at least one number (0-9)")
+    .matches(/[^A-Za-z0-9\s]/, "Add at least one special character, like ! or @")
     .max(72, "Password must be at most 72 characters"), // bcrypt limit
+});
+
+export const profileSchema = yup.object({
+  firstName: requiredText("First name"),
+  lastName: requiredText("Last name"),
+  bio: yup
+    .string()
+    .trim()
+    .default("")
+    .max(150, "Bio must be at most 150 characters"),
 });
 
 export const loginSchema = yup.object({

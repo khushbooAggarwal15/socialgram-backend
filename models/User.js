@@ -9,6 +9,7 @@ const userSchema = new mongoose.Schema(
     password: { type: String, required: true, select: false },
     picturePath: { type: String, default: "" },
     friends: { type: [String], default: [] },
+    bio: { type: String, default: "", maxlength: 150 },
     // Not asked for at sign-up; shown for accounts that have them.
     location: String,
     occupation: String,

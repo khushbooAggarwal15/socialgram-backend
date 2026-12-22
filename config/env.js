@@ -14,6 +14,22 @@ if (missing.length > 0) {
   );
 }
 
+// Without these, codes are printed in the terminal instead of being emailed.
+const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, MAIL_FROM } = process.env;
+const smtp =
+  SMTP_HOST && SMTP_USER && SMTP_PASS
+    ? {
+        host: SMTP_HOST,
+        port: Number(SMTP_PORT) || 587,
+        user: SMTP_USER,
+        pass: SMTP_PASS,
+        // MAIL_FROM may be a full address, or only the name to show.
+        from: MAIL_FROM?.includes("@")
+          ? MAIL_FROM
+          : { name: MAIL_FROM || "Socialgram", address: SMTP_USER },
+      }
+    : null;
+
 const assetsDir = path.join(serverRoot, "public", "assets");
 
 const env = {
@@ -25,6 +41,7 @@ const env = {
     .split(",")
     .map((url) => url.trim()),
   maxUploadBytes: (Number(process.env.MAX_UPLOAD_MB) || 5) * 1024 * 1024,
+  smtp,
   assetsDir,
   uploadsDir: path.join(assetsDir, "uploads"),
 };

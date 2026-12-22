@@ -11,7 +11,7 @@ const describe = (err) => {
   if (err instanceof multer.MulterError) {
     return err.code === "LIMIT_FILE_SIZE"
       ? [413, `Image must be smaller than ${env.maxUploadBytes / 1024 / 1024} MB`]
-      : [400, err.message];
+      : [400, "We couldn't upload that photo. Please try another one."];
   }
   // Errors from Express itself, such as malformed JSON.
   if (err.expose && err.status) return [err.status, err.message];

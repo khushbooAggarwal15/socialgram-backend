@@ -8,7 +8,10 @@ The Socialgram API, built with Express and MongoDB. The website is in the
 1. Start MongoDB.
 2. Copy `.env.example` to `.env` and fill in the values. `CLIENT_URL` must be
    the address of the website, or browsers will block its requests.
-3. Run `npm install`.
+3. Set the `SMTP_*` values so sign-up codes can be emailed. For Gmail, use an
+   [App Password](https://myaccount.google.com/apppasswords). Without them,
+   codes are printed in the terminal (development only).
+4. Run `npm install`.
 
 ## Commands
 
