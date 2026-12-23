@@ -10,8 +10,8 @@ const postSchema = new mongoose.Schema(
     picturePath: String,
     userPicturePath: String,
     likes: { type: Map, of: Boolean, default: {} },
-    // Items are { userId, name, text, createdAt }; older ones are plain strings.
-    comments: { type: Array, default: [] },
+    // The comments themselves are in their own collection.
+    commentCount: { type: Number, default: 0 },
   },
   { timestamps: true }
 );

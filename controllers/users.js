@@ -21,7 +21,7 @@ export const getUser = asyncHandler(async (req, res) => {
     : await User.findByIdAndUpdate(
         id,
         { $inc: { viewedProfile: 1 } },
-        { new: true, timestamps: false }
+        { returnDocument: "after", timestamps: false }
       )
         .select("-email")
         .lean();
@@ -100,25 +100,18 @@ export const updateUser = asyncHandler(async (req, res) => {
   if (!previous) throw new HttpError(404, "User not found");
   const user = await User.findById(id).lean();
 
-  // Posts and comments keep a copy of their author's details.
-  await Promise.all([
-    Post.updateMany(
-      { userId: id },
-      {
-        $set: {
-          firstName: user.firstName,
-          lastName: user.lastName,
-          userPicturePath: user.picturePath,
-        },
+  // Posts keep a copy of their author's details.
+  await Post.updateMany(
+    { userId: id },
+    {
+      $set: {
+        firstName: user.firstName,
+        lastName: user.lastName,
+        userPicturePath: user.picturePath,
       },
-      { timestamps: false }
-    ),
-    Post.updateMany(
-      { "comments.userId": id },
-      { $set: { "comments.$[own].name": `${user.firstName} ${user.lastName}` } },
-      { arrayFilters: [{ "own.userId": id }], timestamps: false }
-    ),
-  ]);
+    },
+    { timestamps: false }
+  );
   if (req.file) await removeUpload(previous.picturePath);
 
   const postCount = await Post.countDocuments({ userId: id });

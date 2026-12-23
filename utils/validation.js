@@ -25,6 +25,7 @@ const newPassword = yup
 export const sendCodeSchema = yup.object({ email: newEmail });
 
 export const verifyCodeSchema = yup.object({
+  requestId: requiredText("Request"),
   email: newEmail,
   code: yup
     .string()

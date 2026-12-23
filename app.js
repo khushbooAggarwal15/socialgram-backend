@@ -12,6 +12,7 @@ import storyRoutes from "./routes/stories.js";
 import userRoutes from "./routes/users.js";
 
 const app = express();
+app.set("trust proxy", env.trustProxy);
 
 // The client runs on another origin and has to be able to load images.
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));

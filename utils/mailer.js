@@ -40,6 +40,23 @@ const TEXTS = {
   },
 };
 
+const NOTICES = {
+  signup: {
+    subject: "You already have a Socialgram account",
+    text: "Somebody, hopefully you, tried to sign up for Socialgram with this email. It already has an account, so you can simply log in. If you forgot your password, choose \"Forgot password?\" there.",
+  },
+  reset: {
+    subject: "No Socialgram account for this email",
+    text: "Somebody, hopefully you, asked to reset a Socialgram password for this email, but it has no account. You may have signed up with another email. If it was not you, ignore this email.",
+  },
+};
+
+/** Sent in place of a code to somebody who has no use for one. */
+export const sendAccountNotice = (to, purpose) => {
+  const { subject, text } = NOTICES[purpose];
+  return mailer.send({ to, subject, text, html: `<p>${text}</p>` });
+};
+
 export const sendVerificationCode = (to, code, minutes, purpose) => {
   const { title, intro, warning } = TEXTS[purpose];
   return mailer.send({

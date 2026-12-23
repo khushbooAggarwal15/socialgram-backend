@@ -12,6 +12,7 @@ const { price, currency, days } = env.premium;
 
 // Real payments when there are keys; otherwise test ones, if switched on.
 const mode = () => {
+  if (!env.paymentsEnabled) return "off";
   if (env.razorpay) return "razorpay";
   return env.paymentsTestMode ? "test" : "off";
 };
@@ -85,15 +86,19 @@ export const confirmPayment = asyncHandler(async (req, res) => {
     );
     if (claimed) {
       // Days that are left are kept.
-      await User.updateOne({ _id: req.user.id }, [
-        {
-          $set: {
-            premiumUntil: {
-              $add: [{ $max: ["$premiumUntil", new Date()] }, days * DAY],
+      await User.updateOne(
+        { _id: req.user.id },
+        [
+          {
+            $set: {
+              premiumUntil: {
+                $add: [{ $max: ["$premiumUntil", new Date()] }, days * DAY],
+              },
             },
           },
-        },
-      ]);
+        ],
+        { updatePipeline: true }
+      );
     }
   }
   const user = await User.findById(req.user.id).lean();

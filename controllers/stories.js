@@ -1,15 +1,18 @@
+import path from "path";
 import Story from "../models/Story.js";
 import User from "../models/User.js";
-import { removeUpload, toPicturePath } from "../utils/files.js";
+import { removeUpload, toDiskPath, toPicturePath } from "../utils/files.js";
 import { asyncHandler, HttpError } from "../utils/http.js";
+import { isPictureLinkValid, toPictureUrl } from "../utils/storyPicture.js";
 import { areFriends, SUMMARY_FIELDS, toPublicUser } from "../utils/users.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 
-const present = ({ viewers, ...story }, viewerId) => {
+const present = ({ viewers, picturePath, ...story }, viewerId) => {
   const isOwn = story.userId === viewerId;
   return {
     ...story,
+    pictureUrl: toPictureUrl(story._id),
     isSeen: isOwn || viewers.includes(viewerId),
     // Only the author learns how many people looked.
     ...(isOwn && { viewCount: viewers.length }),
@@ -72,6 +75,23 @@ const findActive = async (id) => {
   if (!story) throw new HttpError(404, "This story is no longer available");
   return story;
 };
+
+export const getStoryPicture = asyncHandler(async (req, res, next) => {
+  const { id } = req.params;
+  if (!isPictureLinkValid(id, req.query)) {
+    throw new HttpError(403, "This link has expired");
+  }
+  const { picturePath } = await findActive(id);
+  const file = toDiskPath(picturePath);
+  if (!file) throw new HttpError(404, "Picture not found");
+  res.set("Cache-Control", "private, max-age=3600");
+  const options = { root: path.dirname(file), cacheControl: false };
+  res.sendFile(path.basename(file), options, (err) => {
+    if (!err) return;
+    if (res.headersSent) res.destroy();
+    else next(new HttpError(404, "Picture not found"));
+  });
+});
 
 export const viewStory = asyncHandler(async (req, res) => {
   const story = await findActive(req.params.id);

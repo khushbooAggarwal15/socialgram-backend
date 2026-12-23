@@ -3,6 +3,7 @@ import User from "../models/User.js";
 import {
   confirmCode,
   finishVerification,
+  getVerifiedEmail,
   requireVerified,
   startVerification,
 } from "../utils/emailVerification.js";
@@ -22,13 +23,18 @@ import {
 
 const SALT_ROUNDS = 10;
 
+// Compared when there is no account, so that the reply takes as long as usual.
+const UNUSED_HASH = bcrypt.hashSync("no account", SALT_ROUNDS);
+
 const emailTaken = () =>
   new HttpError(409, "This email already has an account. Log in, or use another email.");
 
 export const sendCode = asyncHandler(async (req, res) => {
   const { email } = await validate(sendCodeSchema, req.body);
-  if (await User.exists({ email })) throw emailTaken();
-  res.json({ resendIn: await startVerification(email, "signup") });
+  const isUseless = Boolean(await User.exists({ email }));
+  res.json(
+    await startVerification({ email, purpose: "signup", ip: req.ip, isUseless })
+  );
 });
 
 // Older accounts may have been saved with capital letters in the email.
@@ -37,15 +43,15 @@ const findByEmail = (email) =>
 
 export const forgotPassword = asyncHandler(async (req, res) => {
   const { email } = await validate(sendCodeSchema, req.body);
-  if (!(await findByEmail(email))) {
-    throw new HttpError(404, "We couldn't find an account with this email.");
-  }
-  res.json({ resendIn: await startVerification(email, "reset") });
+  const isUseless = !(await findByEmail(email));
+  res.json(
+    await startVerification({ email, purpose: "reset", ip: req.ip, isUseless })
+  );
 });
 
 export const resetPassword = asyncHandler(async (req, res) => {
   const { email, password } = await validate(resetPasswordSchema, req.body);
-  await requireVerified(email, req.get("X-Verification-Token"));
+  await requireVerified(email, req.get("X-Verification-Token"), "reset");
   const user = await findByEmail(email);
   if (!user) {
     throw new HttpError(404, "We couldn't find an account with this email.");
@@ -61,13 +67,23 @@ export const resetPassword = asyncHandler(async (req, res) => {
 });
 
 export const verifyCode = asyncHandler(async (req, res) => {
-  const { email, code } = await validate(verifyCodeSchema, req.body);
-  res.json({ verificationToken: await confirmCode(email, code) });
+  const request = await validate(verifyCodeSchema, req.body);
+  res.json({ verificationToken: await confirmCode(request) });
+});
+
+/** Runs before the upload, so strangers cannot make the server handle files. */
+export const requireSignupToken = asyncHandler(async (req, res, next) => {
+  await getVerifiedEmail(req.get("X-Verification-Token"), "signup");
+  next();
 });
 
 export const register = asyncHandler(async (req, res) => {
   const { password, ...details } = await validate(registerSchema, req.body);
-  await requireVerified(details.email, req.get("X-Verification-Token"));
+  await requireVerified(
+    details.email,
+    req.get("X-Verification-Token"),
+    "signup"
+  );
 
   try {
     const user = await User.create({
@@ -91,7 +107,8 @@ export const login = asyncHandler(async (req, res) => {
     email: { $in: [email, email.toLowerCase()] },
   }).select("+password");
 
-  if (!user || !(await bcrypt.compare(password, user.password))) {
+  const isCorrect = await bcrypt.compare(password, user?.password ?? UNUSED_HASH);
+  if (!user || !isCorrect) {
     throw new HttpError(
       401,
       "Sorry, your email or password was incorrect. Please check them and try again."

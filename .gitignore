@@ -8,3 +8,4 @@ npm-debug.log*
 # Pictures uploaded by users
 public/assets/uploads/*
 !public/assets/uploads/.gitkeep
+private/

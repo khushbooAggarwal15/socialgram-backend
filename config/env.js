@@ -36,6 +36,9 @@ const razorpay =
     ? { keyId: RAZORPAY_KEY_ID, keySecret: RAZORPAY_KEY_SECRET }
     : null;
 
+// How many proxies are in front of the server; needed to know real addresses.
+const trustProxy = Number(process.env.TRUST_PROXY) || 0;
+
 const assetsDir = path.join(serverRoot, "public", "assets");
 
 const env = {
@@ -47,8 +50,11 @@ const env = {
     .split(",")
     .map((url) => url.trim()),
   maxUploadBytes: (Number(process.env.MAX_UPLOAD_MB) || 5) * 1024 * 1024,
+  trustProxy,
   smtp,
   razorpay,
+  // While this is off, the website shows Premium as "Coming soon".
+  paymentsEnabled: process.env.PAYMENTS_ENABLED === "true",
   paymentsTestMode: process.env.PAYMENTS_TEST_MODE === "true",
   premium: {
     price: Number(process.env.PREMIUM_PRICE) || 199,
@@ -57,6 +63,8 @@ const env = {
   },
   assetsDir,
   uploadsDir: path.join(assetsDir, "uploads"),
+  // Outside "public": these pictures are only for friends.
+  storiesDir: path.join(serverRoot, "private", "stories"),
 };
 
 export default env;

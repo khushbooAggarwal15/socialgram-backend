@@ -1,12 +1,15 @@
 import mongoose from "mongoose";
+import Comment from "../models/Comment.js";
 import Post from "../models/Post.js";
 import User from "../models/User.js";
 import { removeUpload, toPicturePath } from "../utils/files.js";
 import { asyncHandler, HttpError } from "../utils/http.js";
 import { isPremium } from "../utils/users.js";
-import { commentSchema, postSchema, validate } from "../utils/validation.js";
+import { postSchema, validate } from "../utils/validation.js";
 
 const PAGE_SIZE = 10;
+// Posts from before scripts/moveComments.js may still hold thousands of them.
+const WITHOUT_OLD_COMMENTS = "-comments";
 
 /** Returns one page, newest first. `before` is the id of the last post seen. */
 const findPage = async (filter, before) => {
@@ -20,36 +23,23 @@ const findPage = async (filter, before) => {
 
   // One extra post tells us whether there is another page.
   const posts = await Post.find(query)
+    .select(WITHOUT_OLD_COMMENTS)
     .sort({ _id: -1 })
     .limit(PAGE_SIZE + 1)
     .lean();
   return { posts: posts.slice(0, PAGE_SIZE), hasMore: posts.length > PAGE_SIZE };
 };
 
-/** Adds the current picture and Premium badge of everybody shown in a post. */
-const withPeople = async (posts) => {
-  // Older comments are plain strings without a user.
-  const ids = posts.flatMap((post) => [
-    post.userId,
-    ...post.comments.map((comment) => comment.userId).filter(Boolean),
-  ]);
-  const users = await User.find({ _id: { $in: [...new Set(ids)] } })
-    .select("picturePath premiumUntil")
+/** Adds the Premium badge of every author. */
+const withBadges = async (posts) => {
+  const ids = [...new Set(posts.map(({ userId }) => userId))];
+  const users = await User.find({ _id: { $in: ids } })
+    .select("premiumUntil")
     .lean();
   const byId = new Map(users.map((user) => [String(user._id), user]));
-
   return posts.map((post) => ({
     ...post,
     isPremium: isPremium(byId.get(post.userId)),
-    comments: post.comments.map((comment) =>
-      comment.userId
-        ? {
-            ...comment,
-            picturePath: byId.get(comment.userId)?.picturePath,
-            isPremium: isPremium(byId.get(comment.userId)),
-          }
-        : comment
-    ),
   }));
 };
 
@@ -72,7 +62,7 @@ const recordImpressions = async (posts, viewerId) => {
 const sendPage = async (req, res, filter) => {
   const page = await findPage(filter, req.query.before);
   await recordImpressions(page.posts, req.user.id);
-  res.json({ ...page, posts: await withPeople(page.posts) });
+  res.json({ ...page, posts: await withBadges(page.posts) });
 };
 
 /** The caller's own posts and those of their friends. */
@@ -126,32 +116,13 @@ export const likePost = asyncHandler(async (req, res) => {
     ? { $unset: { [field]: 1 } }
     : { $set: { [field]: true } };
   const updatedPost = await Post.findByIdAndUpdate(post.id, update, {
-    new: true,
-  }).lean();
+    returnDocument: "after",
+  })
+    .select(WITHOUT_OLD_COMMENTS)
+    .lean();
   if (!updatedPost) throw new HttpError(404, "Post not found");
-  const [result] = await withPeople([updatedPost]);
+  const [result] = await withBadges([updatedPost]);
   res.json(result);
-});
-
-export const addComment = asyncHandler(async (req, res) => {
-  const { text } = await validate(commentSchema, req.body);
-  const user = await User.findById(req.user.id).lean();
-  if (!user) throw new HttpError(401, "Your account no longer exists");
-
-  const comment = {
-    userId: req.user.id,
-    name: `${user.firstName} ${user.lastName}`,
-    text,
-    createdAt: new Date(),
-  };
-  const post = await Post.findByIdAndUpdate(
-    req.params.id,
-    { $push: { comments: comment } },
-    { new: true }
-  ).lean();
-  if (!post) throw new HttpError(404, "Post not found");
-  const [result] = await withPeople([post]);
-  res.status(201).json(result);
 });
 
 export const deletePost = asyncHandler(async (req, res) => {
@@ -162,6 +133,7 @@ export const deletePost = asyncHandler(async (req, res) => {
   }
 
   await post.deleteOne();
+  await Comment.deleteMany({ postId: post.id });
   await removeUpload(post.picturePath);
   res.status(204).end();
 });
